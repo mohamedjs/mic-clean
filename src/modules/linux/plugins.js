@@ -57,6 +57,28 @@ function findRnnoise() {
 const COMP_CANDIDATES = ['/usr/lib/ladspa/sc4m_1916.so', '/usr/lib/x86_64-linux-gnu/ladspa/sc4m_1916.so', '/usr/lib/aarch64-linux-gnu/ladspa/sc4m_1916.so', '/usr/lib64/ladspa/sc4m_1916.so', '/usr/local/lib/ladspa/sc4m_1916.so', path.join(os.homedir(), '.ladspa/sc4m_1916.so')];
 const findComp = () => (process.env.SC4M_LADSPA && fs.existsSync(process.env.SC4M_LADSPA) ? process.env.SC4M_LADSPA : null)
   || COMP_CANDIDATES.find((p) => fs.existsSync(p)) || scanLadspa(/^sc4m_1916\.so$/) || null;
+
+// Optional, used only by scenes that ask for them; the chain skips a stage whose plugin is missing.
+// LSP plugins (de-esser): distro package, or the Flatpak extension org.freedesktop.LinuxAudio.Plugins.LSP.
+// Flatpak paths go through the "active" symlink so an update of the extension doesn't break them.
+function flatpakLadspa(file) {
+  for (const base of ['/var/lib/flatpak/runtime', path.join(os.homedir(), '.local/share/flatpak/runtime')]) {
+    const root = path.join(base, 'org.freedesktop.LinuxAudio.Plugins.LSP');
+    let archs; try { archs = fs.readdirSync(root); } catch { continue; }
+    for (const a of archs) {
+      let branches; try { branches = fs.readdirSync(path.join(root, a)).sort().reverse(); } catch { continue; }
+      for (const b of branches) {
+        const f = path.join(root, a, b, 'active/files/lib/ladspa', file);
+        if (fs.existsSync(f)) return f;
+      }
+    }
+  }
+  return null;
+}
+const findLsp = () => (process.env.LSP_LADSPA && fs.existsSync(process.env.LSP_LADSPA) ? process.env.LSP_LADSPA : null)
+  || scanLadspa(/^lsp-plugins-ladspa\.so$/) || flatpakLadspa('lsp-plugins-ladspa.so');
+// swh-plugins look-ahead limiter (same package as sc4m)
+const findLookahead = () => scanLadspa(/^fast_lookahead_limiter_1913\.so$/);
 let compBroken = false; // set if the chain failed to start with the compressor
 let compInstall = { running: false, log: '', ok: null };
 // swh-plugins has a different package name per distro
@@ -113,4 +135,4 @@ async function installRnnoise() {
   return { ok: true, path: findRnnoise() };
 }
 
-module.exports = { ladspaDirs, findRnnoise, findComp, compPkg, compDiagnose, installComp, installRnnoise, comp };
+module.exports = { ladspaDirs, findRnnoise, findComp, findLsp, findLookahead, compPkg, compDiagnose, installComp, installRnnoise, comp };

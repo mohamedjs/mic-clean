@@ -460,6 +460,9 @@ function drawEqCurveCache() {
   const add = (type, f, q, g) => { const b = oc.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = g; const m = new Float32Array(N), p = new Float32Array(N); b.getFrequencyResponse(freqs, m, p); for (let i = 0; i < N; i++) total[i] += toDb(m[i]); };
   if (SETTINGS.engine === 'pipewire') {
     if (SETTINGS.highpass > 0) add('highpass', SETTINGS.highpass, 0.707, 0);
+    if (SETTINGS.highpass > 0 && Number(SETTINGS.hpSlope) === 24) add('highpass', SETTINGS.highpass, 0.707, 0); // 24 dB/oct = two stages
+    // a scene's fixed tone filters (premiere: shelves + the 777 Hz cut), then the 10-band EQ
+    (SETTINGS.tone || []).forEach((t) => add(t.type || 'peaking', t.freq, t.q || 0.707, t.gain));
     SETTINGS.eq.forEach((b) => b.gain && add('peaking', b.freq, b.q || 1, b.gain));
     for (let i = 0; i < N; i++) total[i] += Number(SETTINGS.outputGainDb);
   }

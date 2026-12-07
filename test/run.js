@@ -27,39 +27,80 @@ test('chain config is unchanged for every preset (apart from the new name)', () 
   const gold = JSON.parse(fs.readFileSync(G('chains.json'), 'utf8'));
   const D = settings.DEFAULT_SETTINGS;
   const want = (k) => stamp(rename(gold[k]));
+  // the golden 'default' chains were captured when podcast was the default scene
+  const POD = { ...structuredClone(D), ...structuredClone(P.SCENES.podcast.s), profile: 'podcast', eq: D.eq.map((b, i) => ({ ...b, gain: P.SCENES.podcast.s.eq[i] })) };
   for (const [k, v] of Object.entries(P.SCENES)) {
+    if (k === 'premiere') continue; // new in v5, checked below
     const st = { ...structuredClone(D), ...v.s, eq: D.eq.map((b, i) => ({ ...b, gain: v.s.eq[i] })) };
     assert.strictEqual(stamp(buildChainConf(st, '/usr/lib/ladspa/librnnoise_ladspa.so')), want(k), k);
   }
-  assert.strictEqual(stamp(buildChainConf(D, '/usr/lib/ladspa/librnnoise_ladspa.so')), want('default'));
-  assert.strictEqual(stamp(buildChainConf({ ...D, master: 'alsa_input.x' }, '/x.so')), want('withMaster'));
-  assert.strictEqual(stamp(buildChainConf(D, null)), want('noRn'));
+  assert.strictEqual(stamp(buildChainConf(POD, '/usr/lib/ladspa/librnnoise_ladspa.so')), want('default'));
+  assert.strictEqual(stamp(buildChainConf({ ...POD, master: 'alsa_input.x' }, '/x.so')), want('withMaster'));
+  assert.strictEqual(stamp(buildChainConf(POD, null)), want('noRn'));
+});
+
+test('premiere chain: steep high-pass, shelves, de-esser and look-ahead limiter, each skipped without its plugin', () => {
+  const D = settings.DEFAULT_SETTINGS;
+  const plugins = require('../src/modules/linux/plugins');
+  const lsp = path.join(process.env.MIC_STATE_DIR, 'lsp-plugins-ladspa.so');
+  fs.writeFileSync(lsp, '');
+  process.env.LSP_LADSPA = lsp;
+  const conf = buildChainConf(structuredClone(D), '/x.so');
+  assert.match(conf, /name = hp label = bq_highpass control = \{ "Freq" = 80 "Q" = 0.541/);
+  assert.match(conf, /name = hp2 label = bq_highpass control = \{ "Freq" = 80 "Q" = 1.307/);
+  assert.match(conf, /name = tone0 label = bq_lowshelf control = \{ "Freq" = 110 "Q" = 0.707 "Gain" = 6 \}/);
+  assert.match(conf, /name = tone1 label = bq_peaking control = \{ "Freq" = 777 "Q" = 2 "Gain" = -9.8 \}/);
+  assert.match(conf, /name = tone2 label = bq_highshelf control = \{ "Freq" = 10000 "Q" = 0.707 "Gain" = -3.3 \}/);
+  // LSP "(G)" ports are linear: -40 dB -> 0.01
+  assert.match(conf, /name = deess plugin = "[^"]*lsp-plugins-ladspa\.so" label = "http:\/\/lsp-plug\.in\/plugins\/ladspa\/compressor_mono"/);
+  assert.match(conf, /"Attack threshold \(G\)" = 0\.010000 /);
+  assert.match(conf, /"High-pass filter frequency \(Hz\)" = 3500 .*"Low-pass filter frequency \(Hz\)" = 6500/);
+  // order: rnnoise -> tone -> eq -> deess -> comp
+  assert.ok(conf.indexOf('name = tone0') > conf.indexOf('name = rnnoise2') && conf.indexOf('name = deess') > conf.indexOf('name = eq9') && conf.indexOf('name = comp') > conf.indexOf('name = deess'));
+  if (plugins.findLookahead()) {
+    assert.match(conf, /name = limiter plugin = "[^"]*fast_lookahead_limiter_1913\.so" label = fastLookaheadLimiter/);
+    assert.match(conf, /"Limit \(dB\)" = -4 "Release time \(s\)" = 0.1/);
+    assert.match(conf, /\{ output = "gain:Out" input = "limiter:Input 1" \}/);
+    assert.match(conf, /\{ output = "gain:Out" input = "limiter:Input 2" \}/);
+    assert.match(conf, /outputs = \[ "limiter:Output 1" \]/);
+  } else assert.match(conf, /name = limiter plugin = "[^"]*sc4m_1916\.so"/); // falls back to sc4m
+  // no LSP installed: the de-esser is left out and the chain still links up
+  delete process.env.LSP_LADSPA;
+  const without = buildChainConf({ ...structuredClone(D), deess: { ...D.deess }, }, '/x.so');
+  if (!plugins.findLsp()) {
+    assert.doesNotMatch(without, /name = deess/);
+    assert.match(without, /\{ output = "eq9:Out" input = "comp:Input" \}/);
+  }
 });
 
 test('limiter still loads its plugin when the compressor is off', () => {
   const D = settings.DEFAULT_SETTINGS;
-  const conf = buildChainConf({ ...structuredClone(D), comp: false, limiter: true }, '/x.so');
+  const conf = buildChainConf({ ...structuredClone(D), comp: false, limiter: true, limiterType: 'sc4m' }, '/x.so');
   assert.match(conf, /name = limiter plugin = "[^"]*sc4m_1916\.so"/);
   assert.doesNotMatch(conf, /plugin = null|plugin = "null"/);
 });
 
 test('presets match the dashboard scenes captured before the move', () => {
   const gold = JSON.parse(fs.readFileSync(G('scenes.json'), 'utf8'));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(P.SCENES)), gold);
+  // older scenes are unchanged apart from the premiere-only stages, which they all turn off
+  const { premiere, ...older } = JSON.parse(JSON.stringify(P.SCENES));
+  for (const v of Object.values(older)) for (const k of Object.keys(P.PLAIN)) { assert.deepStrictEqual(v.s[k], P.PLAIN[k], k); delete v.s[k]; }
+  assert.deepStrictEqual(older, gold);
+  assert.ok(premiere);
   assert.deepStrictEqual(P.EQ_PRESETS.podcast, P.SCENES.podcast.s.eq);
 });
 
-test('default settings are the podcast scene and follow the system default mic', () => {
+test('default settings are the premiere scene and follow the system default mic', () => {
   const D = settings.DEFAULT_SETTINGS;
-  for (const [k, v] of Object.entries(P.SCENES.podcast.s)) {
+  for (const [k, v] of Object.entries(P.SCENES.premiere.s)) {
     if (k === 'eq') assert.deepStrictEqual(D.eq.map((b) => b.gain), v);
-    else assert.strictEqual(D[k], v, k);
+    else assert.deepStrictEqual(D[k], v, k);
   }
   assert.strictEqual(D.master, '');
-  assert.strictEqual(D.profile, 'podcast');
+  assert.strictEqual(D.profile, 'premiere');
 });
 
-test('v3 settings on the old podcast scene move to the new one; tuned ones are kept', () => {
+test('old settings still on a stock podcast scene move to premiere; tuned ones are kept, with the new stages off', () => {
   const OLD = [-6, -3, 1.5, -2, -1.5, 0, 1.5, 2.5, -1, 0];
   const v3 = (gains, extra = {}) => ({ settingsVersion: 3, profile: 'podcast', master: 'alsa_input.mine', autoStart: true, highpass: 90,
     eq: P.EQ_FREQS.map((freq, i) => ({ freq, gain: gains[i], q: 1 })), compThreshold: -20, compRatio: 3, compAttack: 10, compRelease: 150, compMakeup: 4, outputGainDb: 0, ...extra });
@@ -70,8 +111,10 @@ test('v3 settings on the old podcast scene move to the new one; tuned ones are k
     return JSON.parse(r.stdout);
   };
   const moved = loadWith(v3(OLD));
-  assert.deepStrictEqual(moved.eq.map((b) => b.gain), P.SCENES.podcast.s.eq);
-  assert.strictEqual(moved.compMakeup, P.SCENES.podcast.s.compMakeup);
+  assert.strictEqual(moved.profile, 'premiere');
+  assert.deepStrictEqual(moved.eq.map((b) => b.gain), P.SCENES.premiere.s.eq);
+  assert.strictEqual(moved.compMakeup, P.SCENES.premiere.s.compMakeup);
+  assert.deepStrictEqual(moved.tone, P.SCENES.premiere.s.tone);
   assert.strictEqual(moved.master, 'alsa_input.mine');
   assert.strictEqual(moved.autoStart, true);
   assert.strictEqual(moved.settingsVersion, settings.SETTINGS_VERSION);
@@ -79,6 +122,20 @@ test('v3 settings on the old podcast scene move to the new one; tuned ones are k
   assert.strictEqual(tuned.eq[7].gain, 0);
   assert.strictEqual(tuned.compMakeup, 6);
   assert.strictEqual(tuned.highpass, 90);
+  assert.deepStrictEqual(tuned.tone, []);
+  assert.strictEqual(tuned.deess.on, false);
+  assert.strictEqual(tuned.hpSlope, 12);
+  assert.strictEqual(tuned.limiterType, 'sc4m');
+  // v4: on the podcast scene -> premiere; on another scene or custom -> kept, new stages off
+  const v4 = (profile) => ({ ...v3(P.SCENES.podcast.s.eq), ...P.SCENES.podcast.s, eq: P.EQ_FREQS.map((freq, i) => ({ freq, gain: P.SCENES.podcast.s.eq[i], q: 1 })), settingsVersion: 4, profile, hpSlope: undefined, tone: undefined, deess: undefined, limiterType: undefined, limiterRelease: undefined });
+  const pod4 = loadWith(v4('podcast'));
+  assert.strictEqual(pod4.profile, 'premiere');
+  assert.strictEqual(pod4.limiterType, 'lookahead');
+  assert.strictEqual(pod4.master, 'alsa_input.mine');
+  const custom4 = loadWith(v4('custom'));
+  assert.strictEqual(custom4.profile, 'custom');
+  assert.deepStrictEqual(custom4.tone, []);
+  assert.strictEqual(custom4.compMakeup, P.SCENES.podcast.s.compMakeup);
 });
 
 test('live updates go to pw-cli in batches small enough for its 1 KB pod buffer', () => {

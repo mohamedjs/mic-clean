@@ -7,8 +7,22 @@
   'use strict';
   const EQ_FREQS = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
-  // One-click scenes: every stage of the chain. 'podcast' is the default.
+  // Stages only some scenes use. Every other scene sets them back to these, so switching scenes resets them.
+  const PLAIN = { hpSlope: 12, tone: [], deess: { on: false }, limiterType: 'sc4m', limiterRelease: 60 };
+
+  // One-click scenes: every stage of the chain. 'premiere' is the default.
   const SCENES = {
+    premiere: { e: '🎬', t: 'بريمير', d: 'زي إعدادات المونتاج في Premiere: تخن تحت، قص الزنّة عند 777، de-esser للـ «س»، وصوت عالي ثابت.',
+      // From a Premiere Pro voice tutorial: EQ (777 Hz −9.8 dB Q2, high shelf 10 kHz −3.3), Vocal Enhancer
+      // (HPF 80 Hz 24 dB/oct, low shelf 110 Hz +6), DeEsser 5 kHz ±1.5 kHz, compressor 4:1 5/100 ms,
+      // +6 dB, hard limiter −4 dB / 7 ms look-ahead / 100 ms. Thresholds re-set for a cheap USB mic
+      // (speech about −30 LUFS raw): comp −24 dB with +13 dB makeup lands near −16 LUFS.
+      // The de-esser needs LSP plugins and the limiter swh-plugins; a missing one is skipped.
+      s: { rnnoise: true, vadThreshold: 55, vadGrace: 300, retroGrace: 50, rnnoise2: true, vad2Threshold: 20, vad2Grace: 400, retro2Grace: 0, highpass: 80, hpSlope: 24,
+        tone: [{ type: 'lowshelf', freq: 110, gain: 6, q: 0.707 }, { type: 'peaking', freq: 777, gain: -9.8, q: 2 }, { type: 'highshelf', freq: 10000, gain: -3.3, q: 0.707 }],
+        deess: { on: true, threshold: -40, freq: 5000, bandwidth: 3000, ratio: 3, attack: 1, release: 60 },
+        eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], comp: true, compThreshold: -24, compRatio: 4, compAttack: 5, compRelease: 100, compMakeup: 13, outputGainDb: 6,
+        limiter: true, limiterType: 'lookahead', limiterCeiling: -4, limiterRelease: 100 } },
     podcast: { e: '🎙', t: 'بودكاست', d: 'صوت دافي ومريح للودان: تخن في الـ 125، حدة وسين أقل بكتير، وضغط ناعم. للتسجيل.',
       // Warm radio voice: body at 100–150 Hz, less box at 500, 2–16 kHz pulled down (no de-esser in the chain).
       // Tuned by ear on a cheap USB mic that RNNoise leaves 4–5 dB brighter in 2.5–10 kHz.
@@ -41,6 +55,8 @@
     laptop: [-8, -5, -2, -1, -2, 0, 3, 4, 2, -2],
   };
 
-  const DEFAULT_SCENE = 'podcast';
-  return { EQ_FREQS, SCENES, EQ_PRESETS, DEFAULT_SCENE };
+  for (const sc of Object.values(SCENES)) sc.s = { ...PLAIN, ...sc.s };
+
+  const DEFAULT_SCENE = 'premiere';
+  return { EQ_FREQS, SCENES, EQ_PRESETS, DEFAULT_SCENE, PLAIN };
 });

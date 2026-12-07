@@ -8,7 +8,7 @@ const { APP, PATHS } = require('../../core/config');
 const { run, has } = require('../../core/exec');
 const settings = require('../settings');
 const { parsePactlList } = require('./pactl');
-const { findRnnoise, findComp, ladspaDirs, compDiagnose, comp } = require('./plugins');
+const { findRnnoise, findComp, findLookahead, ladspaDirs, compDiagnose, comp } = require('./plugins');
 const { buildChainConf } = require('./chain-conf');
 const defaults = require('./default-mic');
 
@@ -194,9 +194,11 @@ async function livePipewireUpdate() {
   if (s.rnnoise && s.rnnoise2 && findRnnoise()) params.push(`"rnnoise2:VAD Threshold (%)" ${Number(s.vad2Threshold)}`, `"rnnoise2:VAD Grace Period (ms)" ${Number(s.vad2Grace)}`, `"rnnoise2:Retroactive VAD Grace (ms)" ${Number(s.retro2Grace)}`);
   if (s.comp && !comp.broken && findComp()) params.push(`"comp:Attack time (ms)" ${Number(s.compAttack)}`, `"comp:Release time (ms)" ${Number(s.compRelease)}`, `"comp:Threshold level (dB)" ${Number(s.compThreshold)}`, `"comp:Ratio (1:n)" ${Number(s.compRatio)}`, `"comp:Makeup gain (dB)" ${Number(s.compMakeup)}`);
   if (Number(s.highpass) > 0) params.push(`"hp:Freq" ${Number(s.highpass)}`);
+  if (Number(s.highpass) > 0 && Number(s.hpSlope) === 24) params.push(`"hp2:Freq" ${Number(s.highpass)}`);
   s.eq.forEach((b, i) => params.push(`"eq${i}:Freq" ${Number(b.freq)}`, `"eq${i}:Q" ${Number(b.q) || 1}`, `"eq${i}:Gain" ${Number(b.gain)}`));
   params.push(`"gain:Gain 1" ${Math.pow(10, Number(s.outputGainDb) / 20).toFixed(4)}`);
-  if (s.limiter && !comp.broken && findComp()) params.push(`"limiter:Threshold level (dB)" ${Number(s.limiterCeiling)}`);
+  if (s.limiter && s.limiterType === 'lookahead' && findLookahead()) params.push(`"limiter:Limit (dB)" ${Number(s.limiterCeiling)}`);
+  else if (s.limiter && !comp.broken && findComp()) params.push(`"limiter:Threshold level (dB)" ${Number(s.limiterCeiling)}`);
   // pw-cli builds the Props pod in a ~1 KB buffer: past ~25 params it silently sends an
   // empty object ("Object: size 8") and nothing changes. Send small batches and treat an
   // empty object as a failure, so the caller falls back to restarting the chain.

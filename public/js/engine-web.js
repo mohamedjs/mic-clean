@@ -18,6 +18,9 @@
     const n = {};
     n.input = ctx.createGain();
     n.hp = ctx.createBiquadFilter(); n.hp.type = 'highpass'; n.hp.Q.value = 0.707;
+    n.hp2 = ctx.createBiquadFilter(); n.hp2.type = 'highpass'; n.hp2.Q.value = 0.707; // second stage for 24 dB/oct
+    // a scene's fixed tone filters (shelves, narrow cuts); unused ones stay flat
+    n.tone = Array.from({ length: TONE_MAX }, () => { const b = ctx.createBiquadFilter(); b.type = 'peaking'; b.gain.value = 0; return b; });
     const rnOpts = (vad, grace, retro, enabled) => ({ numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit', processorOptions: { vad, grace, retro, enabled } });
     n.rn1 = new AudioWorkletNode(ctx, 'rnnoise-gate', rnOpts(s.vadThreshold, s.vadGrace, s.retroGrace, !!s.rnnoise));
     n.rn2 = new AudioWorkletNode(ctx, 'rnnoise-gate', rnOpts(s.vad2Threshold, s.vad2Grace, s.retro2Grace, !!(s.rnnoise && s.rnnoise2)));
@@ -29,7 +32,7 @@
     n.limTrim = ctx.createGain(); // cancels the limiter's built-in make-up gain
     n.clip = ctx.createWaveShaper(); n.clip.oversample = '4x'; // hard safety ceiling after the limiter
     n.output = ctx.createGain(); // final node
-    const chain = [n.input, n.hp, n.rn1, n.rn2, ...n.eq, n.comp, n.makeup, n.out, n.limiter, n.limTrim, n.clip, n.output];
+    const chain = [n.input, n.hp, n.hp2, n.rn1, n.rn2, ...n.tone, ...n.eq, n.comp, n.makeup, n.out, n.limiter, n.limTrim, n.clip, n.output];
     for (let i = 0; i < chain.length - 1; i++) chain[i].connect(chain[i + 1]);
     n.vad = [0, 0];
     n.rn1.port.onmessage = (e) => { n.vad[0] = e.data.vad; n.gate1 = e.data.open; };
@@ -38,6 +41,8 @@
     n.apply(s);
     return n;
   }
+  const TONE_MAX = 4;
+  const TONE_TYPES = ['peaking', 'lowshelf', 'highshelf'];
   const db = (d) => Math.pow(10, (Number(d) || 0) / 20);
   const autoMakeup = (T, R) => -0.6 * T * (1 - 1 / R); // dB the browser adds by itself (T ≤ 0)
   function apply(ctx, n, s) {
@@ -45,6 +50,12 @@
     set(n.input.gain, db(s.webInputGainDb || 0));
     const hp = Number(s.highpass) || 0;
     set(n.hp.frequency, hp > 0 ? hp : 1);                     // 1 Hz ≈ off
+    set(n.hp2.frequency, hp > 0 && Number(s.hpSlope) === 24 ? hp : 1);
+    n.tone.forEach((f, i) => {
+      const tn = (Array.isArray(s.tone) ? s.tone : [])[i];
+      f.type = tn && TONE_TYPES.includes(tn.type) ? tn.type : 'peaking';
+      set(f.frequency, tn ? Number(tn.freq) : 1000); set(f.Q, tn ? Number(tn.q) || 0.707 : 1); set(f.gain, tn ? Number(tn.gain) || 0 : 0);
+    });
     n.rn1.port.postMessage({ vad: s.vadThreshold, grace: s.vadGrace, retro: s.retroGrace, enabled: !!s.rnnoise });
     n.rn2.port.postMessage({ vad: s.vad2Threshold, grace: s.vad2Grace, retro: s.retro2Grace, enabled: !!(s.rnnoise && s.rnnoise2) });
     (s.eq || []).forEach((b, i) => { const f = n.eq[i]; if (!f) return; set(f.frequency, b.freq); set(f.Q, b.q || 1); set(f.gain, Number(b.gain) || 0); });

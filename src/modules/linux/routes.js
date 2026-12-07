@@ -72,10 +72,12 @@ const routes = {
     return { ok, error: engine.state.lastError };
   },
   'POST /api/clean/update': async (body) => {
-    const before = JSON.stringify({ r: settings.rnnoise, r2: settings.rnnoise2, c: settings.comp, l: settings.limiter, hp: Number(settings.highpass) > 0, m: settings.master, e: settings.engine, w: settings.webrtc });
+    // premiere-only stages: any change to them rebuilds the chain (they are not pushed live)
+    const graphExtras = () => JSON.stringify([settings.hpSlope, settings.tone, settings.deess, settings.limiterType, settings.limiterRelease]);
+    const before = JSON.stringify({ r: settings.rnnoise, r2: settings.rnnoise2, c: settings.comp, l: settings.limiter, hp: Number(settings.highpass) > 0, m: settings.master, e: settings.engine, w: settings.webrtc, x: graphExtras() });
     if (body.settings) Object.assign(settings, body.settings);
     settings.save();
-    const after = JSON.stringify({ r: settings.rnnoise, r2: settings.rnnoise2, c: settings.comp, l: settings.limiter, hp: Number(settings.highpass) > 0, m: settings.master, e: settings.engine, w: settings.webrtc });
+    const after = JSON.stringify({ r: settings.rnnoise, r2: settings.rnnoise2, c: settings.comp, l: settings.limiter, hp: Number(settings.highpass) > 0, m: settings.master, e: settings.engine, w: settings.webrtc, x: graphExtras() });
     if (!engine.state.running) return { ok: true, applied: 'saved' };
     if (engine.state.chainPid && before === after && (await engine.livePipewireUpdate())) return { ok: true, applied: 'live' };
     // Graph changed or live update unsupported -> debounced restart.

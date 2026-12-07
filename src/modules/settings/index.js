@@ -3,9 +3,9 @@
 // Defaults are the 🎙 Podcast scene from shared/presets.js.
 const fs = require('fs');
 const { PATHS } = require('../../core/config');
-const { EQ_FREQS, SCENES, DEFAULT_SCENE } = require('../../shared/presets');
+const { EQ_FREQS, SCENES, DEFAULT_SCENE, PLAIN } = require('../../shared/presets');
 
-const SETTINGS_VERSION = 4; // 3: input follows the system default mic (no USB preference); 4: warmer podcast scene
+const SETTINGS_VERSION = 5; // 3: input follows the system default mic (no USB preference); 4: warmer podcast scene; 5: premiere scene is the default
 
 // The podcast scene before 1.0.3. Settings still on exactly these values move to the new one.
 const OLD_PODCAST = { highpass: 90, eq: [-6, -3, 1.5, -2, -1.5, 0, 1.5, 2.5, -1, 0], compThreshold: -20, compRatio: 3, compAttack: 10, compRelease: 150, compMakeup: 4, outputGainDb: 0 };
@@ -35,9 +35,13 @@ function load() {
     const v = saved.settingsVersion || 1;
     // v1 → podcast defaults (keep the picked mic); v2 → follow the system default mic
     if (v < 2) return { ...structuredClone(DEFAULT_SETTINGS), master: '', autoStart: !!saved.autoStart };
-    if (v < 3) return { ...structuredClone(DEFAULT_SETTINGS), ...saved, settingsVersion: SETTINGS_VERSION, master: '', webInputId: 'default' };
+    if (v < 3) return { ...structuredClone(DEFAULT_SETTINGS), ...structuredClone(PLAIN), ...saved, settingsVersion: SETTINGS_VERSION, master: '', webInputId: 'default' };
     // v3 → the warmer podcast scene, only if the stages were never changed from the old one
-    if (v < 4) return { ...structuredClone(DEFAULT_SETTINGS), ...saved, ...(isOldPodcast(saved) ? sceneSettings(DEFAULT_SCENE) : {}), settingsVersion: SETTINGS_VERSION };
+    // Settings saved before v5 have none of the premiere-only stages: keep them off (PLAIN), not the new defaults.
+    // v3 → the default scene, only if the stages were never changed from the old podcast one
+    if (v < 4) return { ...structuredClone(DEFAULT_SETTINGS), ...structuredClone(PLAIN), ...saved, ...(isOldPodcast(saved) ? { ...sceneSettings(DEFAULT_SCENE), profile: DEFAULT_SCENE } : {}), settingsVersion: SETTINGS_VERSION };
+    // v4 → the premiere scene for anyone still on the podcast scene; a custom chain stays as it was
+    if (v < 5) return { ...structuredClone(DEFAULT_SETTINGS), ...structuredClone(PLAIN), ...saved, ...(saved.profile === 'podcast' ? { ...sceneSettings(DEFAULT_SCENE), profile: DEFAULT_SCENE } : {}), settingsVersion: SETTINGS_VERSION };
     return { ...structuredClone(DEFAULT_SETTINGS), ...saved };
   } catch { return structuredClone(DEFAULT_SETTINGS); }
 }
